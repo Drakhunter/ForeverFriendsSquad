@@ -199,11 +199,250 @@ end
 
 function ns.UpdateMinimapButtonVisibility()
     if not ns.Libs.LDBIcon or not ns.db or not ns.db.ui or not ns.db.ui.minimap then return end
-    if ns.db.ui.minimap.hide then
+    local hideBySuite = ns.Suite and ns.Suite:ShouldHideMinimapButton("ForeverFriends")
+    if ns.db.ui.minimap.hide or hideBySuite then
         ns.Libs.LDBIcon:Hide("ForeverFriends")
     else
         ns.Libs.LDBIcon:Show("ForeverFriends")
     end
+end
+
+-- -------------------------------------------------------------------------
+-- ForeverSuite Integration (Registration, Queries, Claims & Minimap Dedup)
+-- -------------------------------------------------------------------------
+local function IsGoHamDetected()
+    if _G.GoHamDB ~= nil then
+        return true
+    end
+    if ns.Suite and ns.Suite:GetAddon("GoHam") then
+        return true
+    end
+    if C_AddOns and type(C_AddOns.IsAddOnLoaded) == "function" then
+        local ok, loaded = pcall(C_AddOns.IsAddOnLoaded, "GoHam")
+        if ok and loaded == true then
+            return true
+        end
+    elseif type(IsAddOnLoaded) == "function" then
+        local ok, loaded = pcall(IsAddOnLoaded, "GoHam")
+        if ok and loaded == true then
+            return true
+        end
+    end
+    return false
+end
+
+local function MigrateMinimapAngleCollision()
+    if not ns.db or not ns.db.ui or not ns.db.ui.minimap then return end
+    local mm = ns.db.ui.minimap
+    if mm.migratedMinimapAngleCollision then return end
+    if mm.minimapPos == 215 then
+        if IsGoHamDetected() then
+            mm.minimapPos = 245
+            mm.migratedMinimapAngleCollision = true
+            if ns.Libs and ns.Libs.LDBIcon and ns.Libs.LDBIcon:IsRegistered("ForeverFriends") then
+                ns.Libs.LDBIcon:Refresh("ForeverFriends", mm)
+                ns.UpdateMinimapButtonVisibility()
+            end
+        end
+    else
+        mm.migratedMinimapAngleCollision = true
+    end
+end
+
+function ns.SyncSuiteClaims()
+    if not ns.Suite then return end
+
+    local inv = ns.db and ns.db.inventory
+    if inv and inv.enabled ~= false and inv.showTooltip ~= false and inv.tooltipShowOwnChars ~= false then
+        ns.Suite:ClaimFeature("tooltip.altInventory", "ForeverFriends", 20, "ForeverFriends Tooltip")
+    else
+        ns.Suite:ReleaseFeature("tooltip.altInventory", "ForeverFriends")
+    end
+
+    -- ForeverFriends does not execute RepairAllItems itself; ensure no stale repair claim remains.
+    ns.Suite:ReleaseFeature("merchant.autoRepair", "ForeverFriends")
+
+    local qol = ns.db and ns.db.qol
+    if qol and qol.trackInstanceLockouts ~= false then
+        ns.Suite:ClaimFeature("hud.instanceLockout", "ForeverFriends", 20, "ForeverFriends 5/hr Lockouts")
+    else
+        ns.Suite:ReleaseFeature("hud.instanceLockout", "ForeverFriends")
+    end
+end
+
+local function CountOnlinePeers()
+    local onlineCount = 0
+    local now = time()
+    local myShortLower = ns.GetPlayerShortName():lower()
+    for _, peer in pairs(ns.onlinePeers or {}) do
+        if type(peer) == "table" then
+            local pShort = ns.ShortName(peer.shortName or peer.name or "")
+            local pLower = pShort:lower()
+            if pLower ~= "" and pLower ~= "unbekannt" and pLower ~= myShortLower and not ns.IsSelfName(pShort) and (now - (peer.lastSeen or 0)) < 600 then
+                onlineCount = onlineCount + 1
+            end
+        end
+    end
+    return onlineCount
+end
+
+local function BuildSuiteSummary()
+    local onlineCount = CountOnlinePeers()
+    local lockoutCount = 0
+    if ns.QoL and type(ns.QoL.GetActiveLockoutCount) == "function" then
+        lockoutCount = ns.SafeNumber(select(1, ns.QoL:GetActiveLockoutCount()), 0)
+    end
+    local wishlistCount = 0
+    if ns.db and type(ns.db.wishlist) == "table" then
+        for _ in pairs(ns.db.wishlist) do
+            wishlistCount = wishlistCount + 1
+        end
+    end
+    return {
+        text = string.format("%d Freunde aktiv · %d/5 IDs · %d Wunschliste", onlineCount, lockoutCount, wishlistCount),
+        onlineCount = onlineCount,
+        lockoutCount = lockoutCount,
+        wishlistCount = wishlistCount,
+    }
+end
+
+local function SumItemFromCharTable(tbl, itemID, skipSelf, myCharKeys)
+    itemID = ns.SafeNumber(itemID, 0)
+    if itemID <= 0 or type(tbl) ~= "table" then
+        return 0, 0
+    end
+    local total = 0
+    local owners = 0
+    local myKeyLower = (ns.GetPlayerKey() or ""):lower()
+    for key, rec in pairs(tbl) do
+        if type(rec) == "table" then
+            local skip = false
+            if skipSelf then
+                if (myCharKeys and myCharKeys[key]) or tostring(key):lower() == myKeyLower or ns.IsSelfName(rec.name or key) then
+                    skip = true
+                end
+            end
+            if not skip then
+                local bags = (type(rec.bags) == "table" and ns.SafeNumber(rec.bags[itemID], 0)) or 0
+                local bank = (type(rec.bank) == "table" and ns.SafeNumber(rec.bank[itemID], 0)) or 0
+                local sub = bags + bank
+                if sub > 0 then
+                    total = total + sub
+                    owners = owners + 1
+                end
+            end
+        end
+    end
+    return total, owners
+end
+
+local function RegisterWithSuite()
+    if not ns.Suite then return end
+
+    ns.Suite:RegisterAddon("ForeverFriends", {
+        id         = "ForeverFriends",
+        name       = "ForeverFriends Squad Hub",
+        shortLabel = "Squad",
+        colorHex   = "38bdf8",
+        icon       = "Interface\\AddOns\\ForeverFriends\\Media\\logo",
+        version    = ns.VERSION,
+        order      = 20,
+        slash      = "/ff",
+        toggle     = function()
+            if ns.ToggleMainFrame then
+                ns.ToggleMainFrame()
+            end
+        end,
+        open       = function(tab)
+            if not ns.ToggleMainFrame then return end
+            local targetTab = (type(tab) == "string" and tab ~= "") and tab or ((ns.db and ns.db.ui and ns.db.ui.activeTab) or "INVENTORY")
+            if targetTab ~= "INVENTORY" and targetTab ~= "PROFESSIONS" and targetTab ~= "QUESTS" and targetTab ~= "RADAR" and targetTab ~= "STATS" and targetTab ~= "SETTINGS" then
+                targetTab = (ns.db and ns.db.ui and ns.db.ui.activeTab) or "INVENTORY"
+            end
+            ns.ToggleMainFrame(targetTab)
+        end,
+        isShown    = function()
+            return ns.MainFrame ~= nil and ns.MainFrame:IsShown() == true
+        end,
+        getSummary = BuildSuiteSummary,
+    })
+
+    ns.Suite:RegisterQuery("ForeverFriends", "GetSquadItemCount", function(itemID)
+        if not ns.db then return 0, 0 end
+        return SumItemFromCharTable(ns.db.squadCharacters, itemID, true, ns.db.characters)
+    end)
+
+    ns.Suite:RegisterQuery("ForeverFriends", "GetOwnAltItemCount", function(itemID)
+        if not ns.db then return 0, 0 end
+        return SumItemFromCharTable(ns.db.characters, itemID, true, nil)
+    end)
+
+    ns.Suite:RegisterQuery("ForeverFriends", "IsWishlistItem", function(itemID)
+        itemID = ns.SafeNumber(itemID, 0)
+        if itemID <= 0 or not ns.db or type(ns.db.wishlist) ~= "table" then
+            return false
+        end
+        return ns.db.wishlist[itemID] or false
+    end)
+
+    ns.Suite:RegisterQuery("ForeverFriends", "GetActiveLockoutCount", function()
+        if ns.QoL and type(ns.QoL.GetActiveLockoutCount) == "function" then
+            return ns.QoL:GetActiveLockoutCount()
+        end
+        return 0
+    end)
+
+    ns.Suite:RegisterQuery("ForeverFriends", "GetOnlineSquadCount", function()
+        return CountOnlinePeers()
+    end)
+
+    ns.Suite:RegisterQuery("ForeverFriends", "GetSummary", BuildSuiteSummary)
+
+    ns.SyncSuiteClaims()
+
+    local function ShowFFMinimapTooltip(anchor)
+        if not GameTooltip or not ns.ldbObject or not ns.ldbObject.OnTooltipShow then return end
+        GameTooltip:SetOwner(anchor, "ANCHOR_LEFT")
+        ns.ldbObject.OnTooltipShow(GameTooltip)
+        GameTooltip:Show()
+    end
+
+    ns.Suite:RegisterMinimapData("ForeverFriends", {
+        id = "ForeverFriends",
+        name = "ForeverFriends Squad Hub",
+        shortLabel = "Squad",
+        label = "ForeverFriends",
+        text = "ForeverFriends Squad Hub",
+        colorHex = "38bdf8",
+        icon = "Interface\\AddOns\\ForeverFriends\\Media\\logo",
+        onClick = function(arg1, arg2)
+            local btn = (type(arg1) == "string" and arg1) or (type(arg2) == "string" and arg2) or "LeftButton"
+            if ns.ldbObject and ns.ldbObject.OnClick then
+                ns.ldbObject.OnClick(nil, btn)
+            elseif ns.ToggleMainFrame then
+                ns.ToggleMainFrame()
+            end
+        end,
+        onEnter = ShowFFMinimapTooltip,
+        onLeave = function()
+            if GameTooltip then GameTooltip:Hide() end
+        end,
+        onTooltip = function(tooltip)
+            if ns.ldbObject and ns.ldbObject.OnTooltipShow then
+                ns.ldbObject.OnTooltipShow(tooltip)
+            end
+        end,
+        tooltip = ShowFFMinimapTooltip,
+        ldb = ns.ldbObject,
+    })
+
+    ns.Suite:On("UI_HOST_REGISTERED", function()
+        ns.UpdateMinimapButtonVisibility()
+    end)
+
+    ns.Suite:On("ADDON_REGISTERED", function()
+        MigrateMinimapAngleCollision()
+    end)
 end
 
 -- -------------------------------------------------------------------------
@@ -253,7 +492,11 @@ local function OnAddonLoaded(event, loadedAddon)
         ns.db.qol.migratedAutoInviteDefaultOff = true
     end
 
+    MigrateMinimapAngleCollision()
+
     SetupMinimapButton()
+    RegisterWithSuite()
+    ns.UpdateMinimapButtonVisibility()
     ns.SendMessage("ADDON_INITIALIZED")
 end
 
@@ -262,6 +505,8 @@ ns.RegisterEvent("ADDON_LOADED", OnAddonLoaded)
 ns.RegisterEvent("PLAYER_ENTERING_WORLD", function()
     if not ns.db then return end
     ns.EnsureCurrentCharacterRecord()
+    MigrateMinimapAngleCollision()
+    ns.UpdateMinimapButtonVisibility()
     ns.SendMessage("PLAYER_READY")
 end)
 

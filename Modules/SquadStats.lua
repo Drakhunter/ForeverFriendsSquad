@@ -10,6 +10,7 @@ local Stats = {}
 ns.Stats = Stats
 
 local pendingRepairCost = 0
+local lastSuiteRepairAt = 0
 
 function Stats:EnsurePlayerStats()
     local rec = ns.EnsureCurrentCharacterRecord()
@@ -169,6 +170,10 @@ ns.RegisterEvent("MERCHANT_SHOW", function()
 end)
 
 ns.RegisterEvent("UPDATE_INVENTORY_DURABILITY", function()
+    if (time() - lastSuiteRepairAt) <= 3 then
+        pendingRepairCost = 0
+        return
+    end
     if pendingRepairCost > 0 and CanMerchantRepair and CanMerchantRepair() then
         local newCost = GetRepairAllCost and ns.SafeNumber(GetRepairAllCost(), 0) or 0
         if newCost == 0 then
@@ -181,3 +186,15 @@ end)
 ns.RegisterEvent("MERCHANT_CLOSED", function()
     pendingRepairCost = 0
 end)
+
+if ns.Suite then
+    ns.Suite:On("REPAIR_EXECUTED", function(payload)
+        if type(payload) == "table" and tonumber(payload.cost) and tonumber(payload.cost) > 0 then
+            if not payload.guildBank then
+                Stats:RecordRepairCost(tonumber(payload.cost))
+            end
+            lastSuiteRepairAt = time()
+            pendingRepairCost = 0
+        end
+    end)
+end

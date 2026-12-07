@@ -24,6 +24,7 @@ embeds.xml
 # Core Architecture & Sync Transport
 Core\Constants.lua
 Core\Utils.lua
+Core\SuiteBridge.lua
 Core\Init.lua
 Core\SyncEngine.lua
 
