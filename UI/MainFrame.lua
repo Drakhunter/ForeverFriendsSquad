@@ -1582,6 +1582,124 @@ local function EnsureMainFrame()
     footerInfo:SetJustifyH("LEFT")
     footerInfo:SetText("ForeverFriends v" .. ns.VERSION .. "\nWoW: Forever (16001)\n/ff · /squad")
 
+    local suitePanel = CreateFrame("Frame", nil, sidebar, "BackdropTemplate")
+    suitePanel:SetPoint("BOTTOMLEFT", footerInfo, "TOPLEFT", -2, 12)
+    suitePanel:SetPoint("BOTTOMRIGHT", footerInfo, "TOPRIGHT", 2, 12)
+    suitePanel:SetHeight(40)
+    suitePanel.buttons = {}
+    suitePanel:Hide()
+    mainFrame.suitePanel = suitePanel
+
+    local suiteTitle = suitePanel:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    suiteTitle:SetPoint("TOPLEFT", suitePanel, "TOPLEFT", 8, -7)
+    suiteTitle:SetPoint("TOPRIGHT", suitePanel, "TOPRIGHT", -8, -7)
+    suiteTitle:SetJustifyH("LEFT")
+    suiteTitle:SetText("FOREVER SUITE")
+    suitePanel.title = suiteTitle
+
+    local function GetSiblingDisplayLabel(rec)
+        if not rec then return "" end
+        if rec.shortLabel and rec.shortLabel ~= "" and rec.shortLabel ~= rec.id then
+            return rec.shortLabel
+        end
+        if rec.id == "GoHam" then
+            return "GoHam!"
+        elseif rec.id == "ChronicleWeaver" then
+            return "Codex"
+        elseif rec.id == "RlyehUI" then
+            return "RlyehUI"
+        end
+        return rec.shortLabel or rec.name or rec.id
+    end
+
+    function mainFrame:ApplySuitePanelTheme()
+        if not self.suitePanel then return end
+        local theme = ns.GetActiveTheme()
+        UI.ApplySurface(self.suitePanel, theme.header, theme.border, 1)
+        if self.suitePanel.title then
+            self.suitePanel.title:SetText("|cff" .. theme.accentHex .. "FOREVER SUITE|r")
+        end
+        for _, btn in ipairs(self.suitePanel.buttons) do
+            if btn:IsShown() and btn.RefreshStyle then
+                btn:RefreshStyle()
+            end
+        end
+    end
+
+    function mainFrame:RefreshSuitePanel()
+        if not self.suitePanel then return end
+        local siblings = (ns.Suite and ns.Suite:GetAddons("ForeverFriends")) or {}
+        for _, btn in ipairs(self.suitePanel.buttons) do
+            btn:Hide()
+        end
+
+        if #siblings == 0 then
+            self.suitePanel:Hide()
+            return
+        end
+
+        local yOff = -23
+        for i, rec in ipairs(siblings) do
+            local btn = self.suitePanel.buttons[i]
+            if not btn then
+                btn = UI.CreateButton(self.suitePanel, "", 150, 22, nil)
+                btn.label:ClearAllPoints()
+                btn.label:SetPoint("LEFT", btn, "LEFT", 8, 0)
+                btn.label:SetPoint("RIGHT", btn, "RIGHT", -8, 0)
+                btn.label:SetJustifyH("LEFT")
+                self.suitePanel.buttons[i] = btn
+            end
+
+            btn.addonRec = rec
+            local dispLabel = GetSiblingDisplayLabel(rec)
+            local hex = ns.SafeString(rec.colorHex, "ffd140")
+            btn.label:SetText(string.format("|cff%s•|r %s", hex, dispLabel))
+
+            btn:SetScript("OnClick", function(b)
+                if ns.Suite and b.addonRec then
+                    ns.Suite:ToggleAddon(b.addonRec.id)
+                end
+            end)
+            btn:SetScript("OnEnter", function(b)
+                local theme = ns.GetActiveTheme()
+                UI.ApplySurface(b, theme.cardHover, theme.accent, 1)
+                local r = b.addonRec
+                if r then
+                    GameTooltip:SetOwner(b, "ANCHOR_RIGHT")
+                    GameTooltip:SetText(r.name or r.id, 1, 1, 1)
+                    if type(r.getSummary) == "function" then
+                        local ok, s = pcall(r.getSummary)
+                        if ok and type(s) == "string" and s ~= "" then
+                            GameTooltip:AddLine(s, 0.85, 0.90, 0.95, true)
+                        elseif ok and type(s) == "table" and type(s.text) == "string" and s.text ~= "" then
+                            GameTooltip:AddLine(s.text, 0.85, 0.90, 0.95, true)
+                        end
+                    end
+                    if r.slash and r.slash ~= "" then
+                        GameTooltip:AddLine("Befehl: " .. r.slash, 0.75, 0.80, 0.88)
+                    end
+                    GameTooltip:AddLine("Klicken zum Öffnen / Umschalten", 0.22, 0.74, 0.97)
+                    GameTooltip:Show()
+                end
+            end)
+            btn:SetScript("OnLeave", function(b)
+                b:RefreshStyle()
+                GameTooltip:Hide()
+            end)
+
+            btn:ClearAllPoints()
+            btn:SetPoint("TOPLEFT", self.suitePanel, "TOPLEFT", 8, yOff)
+            btn:SetPoint("TOPRIGHT", self.suitePanel, "TOPRIGHT", -8, yOff)
+            btn:RefreshStyle()
+            btn:Show()
+            yOff = yOff - 25
+        end
+
+        self.suitePanel:SetHeight(23 + (#siblings * 25) + 5)
+        self:ApplySuitePanelTheme()
+        self.suitePanel:Show()
+    end
+
     function mainFrame:SelectTab(tabId)
         tabId = tabId or "INVENTORY"
         if ns.db and ns.db.ui then
@@ -1655,6 +1773,9 @@ local function EnsureMainFrame()
         for _, btn in pairs(self.tabButtons) do
             btn:RefreshStyle()
         end
+        if self.ApplySuitePanelTheme then
+            self:ApplySuitePanelTheme()
+        end
         self:RefreshActiveView()
     end
 
@@ -1663,6 +1784,21 @@ local function EnsureMainFrame()
         if mainFrame then mainFrame:ApplyTheme() end
     end
 
+    if ns.Suite then
+        ns.Suite:RegisterFrame("ForeverFriends", "MainFrame", mainFrame, "WINDOW")
+        ns.Suite:On("ADDON_REGISTERED", function()
+            if mainFrame and mainFrame.RefreshSuitePanel then
+                mainFrame:RefreshSuitePanel()
+            end
+        end)
+        ns.Suite:On("UI_HOST_REGISTERED", function()
+            if mainFrame and mainFrame.RefreshSuitePanel then
+                mainFrame:RefreshSuitePanel()
+            end
+        end)
+    end
+
+    mainFrame:RefreshSuitePanel()
     mainFrame:ApplyTheme()
     mainFrame:SelectTab((ns.db and ns.db.ui and ns.db.ui.activeTab) or "INVENTORY")
     mainFrame:Hide()

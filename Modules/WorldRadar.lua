@@ -452,6 +452,10 @@ local function EnsureToastBanner()
     end)
 
     toastFrame:Hide()
+    if ns.Suite then
+        ns.Suite:RegisterToastFrame("ForeverFriends", toastFrame, -110, 62)
+        ns.Suite:RegisterFrame("ForeverFriends", "AlertToast", toastFrame, "TOAST")
+    end
     return toastFrame
 end
 
@@ -472,6 +476,14 @@ function Radar:ShowAlertToast(alertData)
 
     local coordStr = (alertData.x and alertData.x > 0) and string.format(" (%.1f, %.1f)", alertData.x * 100, alertData.y * 100) or ""
     frame.sub:SetText(string.format("%s%s — |cff38bdf8%s|r |cff94a3b8[Klick für Wegpunkt]|r", alertData.zone or "Unbekannt", coordStr, alertData.msg or ""))
+
+    local cfg = (ns.db and ns.db.ui and ns.db.ui.toast) or ns.DEFAULTS.ui.toast
+    if ns.Suite and (cfg.point or "TOP") == "TOP" and (cfg.relPoint or "TOP") == "TOP"
+        and math.abs(cfg.x or 0) <= 40 and math.abs((cfg.y or -110) - (-110)) <= 20 then
+        local yOffset = ns.Suite:GetToastYOffset("ForeverFriends", cfg.y or -110)
+        frame:ClearAllPoints()
+        frame:SetPoint("TOP", UIParent, "TOP", cfg.x or 0, yOffset)
+    end
 
     frame:Show()
     if ns.db.ui.toast.playSound and PlaySound and SOUNDKIT then

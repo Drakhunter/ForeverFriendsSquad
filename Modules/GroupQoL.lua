@@ -88,7 +88,112 @@ local function MatchesInviteKeyword(msg)
     return false
 end
 
-local function HandlePotentialInviteRequest(msg, sender)
+local function LookupSUEntry(tbl, key)
+    if type(tbl) ~= "table" or type(key) ~= "string" or key == "" then return nil end
+    local direct = tbl[key]
+    if type(direct) == "table" then return direct end
+    local low = strtrim(key):lower()
+    local lowShort = ns.ShortName(key):lower()
+    for k, v in pairs(tbl) do
+        if type(k) == "string" and type(v) == "table" then
+            local kl = strtrim(k):lower()
+            if kl == low or kl == lowShort then
+                return v
+            end
+            local kShort = kl:match("^([^%-@]+)") or kl
+            if kShort == lowShort or ns.ShortName(k):lower() == lowShort then
+                return v
+            end
+        end
+    end
+    return nil
+end
+
+local function IsSURetracted(retracted, rawSender, fullKey, short)
+    if type(retracted) ~= "table" then return false end
+    local targets = {
+        strtrim(rawSender):lower(),
+        strtrim(fullKey):lower(),
+        strtrim(short):lower(),
+    }
+    for _, t in ipairs(targets) do
+        if t ~= "" and retracted[t] then
+            return true
+        end
+    end
+    for k, v in pairs(retracted) do
+        if v and type(k) == "string" then
+            local kl = strtrim(k):lower()
+            local ks = ns.ShortName(k):lower()
+            for _, t in ipairs(targets) do
+                if t ~= "" and (kl == t or ks == t) then
+                    return true
+                end
+            end
+        end
+    end
+    return false
+end
+
+local function CheckSummonersUnionSender(sender, isGuildChat)
+    local sudb = _G.SummonersUnionDB
+    if type(sudb) ~= "table" then return nil end
+
+    local rawSender = strtrim(ns.SafeString(sender, ""))
+    local short = ns.ShortName(sender)
+    if short == "" or short == "Unbekannt" then return nil end
+    local fullKey = ns.NormalizeCharKey(rawSender)
+
+    local pRec = LookupSUEntry(sudb.players, rawSender)
+        or LookupSUEntry(sudb.players, fullKey)
+        or LookupSUEntry(sudb.players, short)
+    if not pRec and type(sudb.community) == "table" then
+        pRec = LookupSUEntry(sudb.community.players, rawSender)
+            or LookupSUEntry(sudb.community.players, fullKey)
+            or LookupSUEntry(sudb.community.players, short)
+    end
+
+    if pRec and not IsSURetracted(sudb.retracted, rawSender, fullKey, short) then
+        return {
+            flagged = true,
+            isGuild = false,
+            name = ns.SafeString(pRec.name, short),
+            reason = ns.SafeString(pRec.reason, "TheSummonersUnion-Warnung"),
+            times = ns.SafeNumber(pRec.times, 1),
+        }
+    end
+
+    local hasGuildTables = type(sudb.guilds) == "table"
+        or (type(sudb.community) == "table" and type(sudb.community.guilds) == "table")
+    if hasGuildTables and type(GetGuildInfo) == "function" then
+        local okG, guildName = pcall(GetGuildInfo, short)
+        guildName = okG and ns.SafeString(guildName, "") or ""
+        if guildName == "" and isGuildChat then
+            local okPG, pGuild = pcall(GetGuildInfo, "player")
+            guildName = okPG and ns.SafeString(pGuild, "") or ""
+        end
+        if guildName ~= "" then
+            local gRec = LookupSUEntry(sudb.guilds, guildName)
+            if not gRec and type(sudb.community) == "table" then
+                gRec = LookupSUEntry(sudb.community.guilds, guildName)
+            end
+            if gRec and not IsSURetracted(sudb.retracted, guildName, guildName, guildName) then
+                return {
+                    flagged = true,
+                    isGuild = true,
+                    name = short,
+                    guild = ns.SafeString(gRec.guild, guildName),
+                    reason = ns.SafeString(gRec.reason, "Gilde markiert"),
+                    times = ns.SafeNumber(gRec.times, 1),
+                }
+            end
+        end
+    end
+
+    return nil
+end
+
+local function HandlePotentialInviteRequest(msg, sender, isGuildChat)
     if ns.IsSecret(msg) or ns.IsSecret(sender) then return end
     if not MatchesInviteKeyword(msg) then return end
 
@@ -99,6 +204,17 @@ local function HandlePotentialInviteRequest(msg, sender)
         if not ns.IsSquadOrFriend(sender) then
             return
         end
+    end
+
+    local suFlag = CheckSummonersUnionSender(sender, isGuildChat)
+    if suFlag and suFlag.flagged then
+        local targetLabel = suFlag.isGuild and string.format("%s (Gilde: %s)", short, suFlag.guild or "?") or short
+        ns.Print(string.format(
+            "|cfff87171[Auto-Invite blockiert — TheSummonersUnion]|r %s ist markiert (%s). Keine Einladung gesendet!",
+            targetLabel,
+            suFlag.reason or "Warnung"
+        ))
+        return
     end
 
     if SafeInvite(short, false) then
@@ -313,6 +429,9 @@ local function EnsureHUDFrame()
     hudFrame:SetScript("OnDragStop", StopHudDrag)
 
     hudFrame.rows = {}
+    if ns.Suite then
+        ns.Suite:RegisterFrame("ForeverFriends", "SquadHUD", hudFrame, "HUD")
+    end
     return hudFrame
 end
 
@@ -472,8 +591,8 @@ end)
 
 ns.RegisterEvent("ZONE_CHANGED_NEW_AREA", CheckInstanceEntry)
 ns.RegisterEvent("CHAT_MSG_WHISPER", function(_, msg, sender)
-    HandlePotentialInviteRequest(msg, sender)
+    HandlePotentialInviteRequest(msg, sender, false)
 end)
 ns.RegisterEvent("CHAT_MSG_GUILD", function(_, msg, sender)
-    HandlePotentialInviteRequest(msg, sender)
+    HandlePotentialInviteRequest(msg, sender, true)
 end)

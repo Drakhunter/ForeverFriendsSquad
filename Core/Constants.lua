@@ -159,7 +159,7 @@ ns.DEFAULTS = {
         filterChar = "ALL",
         minimap = {
             hide = false,
-            minimapPos = 215,
+            minimapPos = 245,
         },
         hud = {
             enabled = true,

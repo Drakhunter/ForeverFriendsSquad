@@ -114,6 +114,7 @@ function ns.BuildSettingsView(parent)
         if ns.db and ns.db.qol then
             ns.db.qol.autoInviteKeywords = strtrim(kwInput:GetText() or "inv, +")
             ns.Print("Auto-Invite Stichwörter gespeichert: |cff34d399" .. ns.db.qol.autoInviteKeywords .. "|r")
+            if ns.SyncSuiteClaims then ns.SyncSuiteClaims() end
         end
         kwInput:ClearFocus()
     end)
@@ -125,25 +126,45 @@ function ns.BuildSettingsView(parent)
             label = "Inventar-Bestände im Item-Tooltip anzeigen",
             tip = "Zeigt beim Überfahren eines Items sofort an, wer in deiner Stammgruppe (inkl. Bank & Twinks) wie viele davon besitzt.",
             get = function() return ns.db and ns.db.inventory and ns.db.inventory.showTooltip end,
-            set = function(v) if ns.db then ns.db.inventory.showTooltip = v end end,
+            set = function(v)
+                if ns.db then
+                    ns.db.inventory.showTooltip = v
+                    if ns.SyncSuiteClaims then ns.SyncSuiteClaims() end
+                end
+            end,
         },
         {
             label = "Im Tooltip anzeigen, wer ein Item herstellen kann",
             tip = "Zeigt den Namen und Beruf deiner Freunde an, wenn jemand das Rezept für das Item beherrscht.",
             get = function() return ns.db and ns.db.inventory and ns.db.inventory.tooltipShowCraftableBy end,
-            set = function(v) if ns.db then ns.db.inventory.tooltipShowCraftableBy = v end end,
+            set = function(v)
+                if ns.db then
+                    ns.db.inventory.tooltipShowCraftableBy = v
+                    if ns.SyncSuiteClaims then ns.SyncSuiteClaims() end
+                end
+            end,
         },
         {
             label = "Quick-Trade Leiste im Handelsfenster einblenden",
             tip = "Blendet beim Handeln eine Schnellleiste für Wunschlisten-Items, Tränke, Gesundheitssteine & Magier-Wasser ein.",
             get = function() return ns.db and ns.db.inventory and ns.db.inventory.enableTradeHelper end,
-            set = function(v) if ns.db then ns.db.inventory.enableTradeHelper = v end end,
+            set = function(v)
+                if ns.db then
+                    ns.db.inventory.enableTradeHelper = v
+                    if ns.SyncSuiteClaims then ns.SyncSuiteClaims() end
+                end
+            end,
         },
         {
             label = "Berufe beim Öffnen automatisch scannen & teilen",
             tip = "Synchronisiert deine gelernten Rezepte automatisch mit deinen Freunden, sobald du ein Berufsfenster öffnest.",
             get = function() return ns.db and ns.db.inventory and ns.db.inventory.scanProfessionsAutomatically end,
-            set = function(v) if ns.db then ns.db.inventory.scanProfessionsAutomatically = v end end,
+            set = function(v)
+                if ns.db then
+                    ns.db.inventory.scanProfessionsAutomatically = v
+                    if ns.SyncSuiteClaims then ns.SyncSuiteClaims() end
+                end
+            end,
         },
         {
             label = "Live-Benachrichtigung bei Quest-Abschluss von Freunden",
@@ -192,19 +213,34 @@ function ns.BuildSettingsView(parent)
             label = "Auto-Invite bei Stichwort im Whisper / Gildenchat",
             tip = "Lädt Freunde automatisch in deine Gruppe ein, wenn sie dir eines der Stichwörter (z. B. 'inv' oder '+') schreiben.",
             get = function() return ns.db and ns.db.qol and ns.db.qol.autoInviteEnabled end,
-            set = function(v) if ns.db then ns.db.qol.autoInviteEnabled = v end end,
+            set = function(v)
+                if ns.db then
+                    ns.db.qol.autoInviteEnabled = v
+                    if ns.SyncSuiteClaims then ns.SyncSuiteClaims() end
+                end
+            end,
         },
         {
             label = "Gruppeneinladungen von Stammgruppe automatisch annehmen",
             tip = "Nimmt Einladungen von Freunden auf deiner Stammgruppen-/Freundesliste sofort automatisch an.",
             get = function() return ns.db and ns.db.qol and ns.db.qol.autoAcceptInviteFromSquad end,
-            set = function(v) if ns.db then ns.db.qol.autoAcceptInviteFromSquad = v end end,
+            set = function(v)
+                if ns.db then
+                    ns.db.qol.autoAcceptInviteFromSquad = v
+                    if ns.SyncSuiteClaims then ns.SyncSuiteClaims() end
+                end
+            end,
         },
         {
-            label = "Beim Händler Ausrüstung automatisch reparieren",
-            tip = "Repariert deine Ausrüstung beim Öffnen eines Händlers automatisch und zählt die Kosten für die Statistik.",
+            label = "Reparaturkosten beim Händler für Squad-Statistik erfassen",
+            tip = "Erfasst persönliche Reparaturkosten (inkl. GoHam! Auto-Repair über SuiteBridge) für deine Ruhmeshalle.",
             get = function() return ns.db and ns.db.stats and ns.db.stats.autoRepairFromOwnGold end,
-            set = function(v) if ns.db then ns.db.stats.autoRepairFromOwnGold = v end end,
+            set = function(v)
+                if ns.db then
+                    ns.db.stats.autoRepairFromOwnGold = v
+                    if ns.SyncSuiteClaims then ns.SyncSuiteClaims() end
+                end
+            end,
         },
         {
             label = "Gilden-Addon-Kanal für Synchronisation nutzen",
@@ -274,6 +310,86 @@ function ns.BuildSettingsView(parent)
     end)
     resetBtn:SetPoint("LEFT", testToastBtn, "RIGHT", 10, 0)
 
+    -- Forever Suite Coexistence Readout (placed cleanly between checkboxes at y=-386 and bottom buttons at y=-514)
+    local suiteInfoLabel = view:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    suiteInfoLabel:SetPoint("TOPLEFT", view, "TOPLEFT", 16, -396)
+    suiteInfoLabel:SetText("Forever Suite Koexistenz & Feature-Besitz:")
+
+    local suiteStatusText = view:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    suiteStatusText:SetPoint("TOPLEFT", suiteInfoLabel, "BOTTOMLEFT", 0, -4)
+    suiteStatusText:SetPoint("RIGHT", view, "RIGHT", -16, 0)
+    suiteStatusText:SetJustifyH("LEFT")
+    suiteStatusText:SetWordWrap(true)
+    view.suiteStatusText = suiteStatusText
+
+    local function FormatSuiteLabel(addonId, rec)
+        if rec and rec.shortLabel and rec.shortLabel ~= "" and rec.shortLabel ~= addonId then
+            return rec.shortLabel
+        end
+        if addonId == "GoHam" then return "GoHam!" end
+        if addonId == "ChronicleWeaver" then return "Codex" end
+        if addonId == "ForeverFriends" then return "ForeverFriends" end
+        return (rec and rec.name) or addonId
+    end
+
+    local function RefreshSuiteStatus()
+        if not ns.Suite then
+            suiteStatusText:SetText("|cff94a3b8Standalone-Modus (SuiteBridge nicht geladen)|r")
+            return
+        end
+
+        local siblings = ns.Suite:GetAddons("ForeverFriends") or {}
+        local sibParts = {}
+        for _, rec in ipairs(siblings) do
+            local hex = ns.SafeString(rec.colorHex, "ffd140")
+            local lbl = FormatSuiteLabel(rec.id, rec)
+            sibParts[#sibParts + 1] = string.format("|cff%s%s|r", hex, lbl)
+        end
+        local sibLine = #sibParts > 0
+            and table.concat(sibParts, " · ")
+            or "|cff94a3b8Keine (Standalone-Modus)|r"
+
+        local CLAIM_LABELS = {
+            ["tooltip.altInventory"] = "Alt-Tooltip",
+            ["tooltip.loreHints"]    = "Lore-Tooltip",
+            ["merchant.autoRepair"]  = "Auto-Repair",
+            ["merchant.autoSellGreys"] = "Sell Greys",
+            ["loot.fasterAutoLoot"]  = "Auto-Loot",
+            ["quest.autoAutomation"] = "Quest-Auto",
+            ["gossip.autoSkip"]      = "Gossip-Skip",
+            ["lore.harvester"]       = "Lore-Scan",
+            ["hud.instanceLockout"]  = "5/hr IDs",
+        }
+        local claims = ns.Suite:GetAllClaims() or {}
+        local claimParts = {}
+        for _, c in ipairs(claims) do
+            local shortKey = CLAIM_LABELS[c.key] or c.key
+            local ownerRec = ns.Suite:GetAddon(c.owner)
+            local ownerHex = (ownerRec and ownerRec.colorHex) or (c.owner == "ForeverFriends" and "38bdf8" or "34d399")
+            local ownerName = FormatSuiteLabel(c.owner, ownerRec)
+            claimParts[#claimParts + 1] = string.format("%s: |cff%s%s|r", shortKey, ownerHex, ownerName)
+        end
+        local claimLine = #claimParts > 0
+            and table.concat(claimParts, " · ")
+            or "|cff94a3b8Keine aktiven Feature-Claims|r"
+
+        suiteStatusText:SetText(
+            "|cff94a3b8Aktive Addons:|r " .. sibLine .. "\n" ..
+            "|cff94a3b8Dedup-Besitz:|r " .. claimLine
+        )
+    end
+
+    if ns.Suite then
+        local function onSuiteChanged()
+            if view:IsShown() then
+                RefreshSuiteStatus()
+            end
+        end
+        ns.Suite:On("CLAIM_CHANGED", onSuiteChanged)
+        ns.Suite:On("ADDON_REGISTERED", onSuiteChanged)
+        ns.Suite:On("UI_HOST_REGISTERED", onSuiteChanged)
+    end
+
     function view:RefreshData()
         if not ns.db then return end
         local curTheme = (ns.db.ui and ns.db.ui.theme) or "OBSIDIAN"
@@ -285,6 +401,7 @@ function ns.BuildSettingsView(parent)
         for _, ctrl in ipairs(controls) do
             ctrl:RefreshValue()
         end
+        RefreshSuiteStatus()
     end
 
     return view
